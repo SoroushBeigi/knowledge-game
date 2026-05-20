@@ -1,0 +1,5 @@
+production:
+  dialect: mysql
+  datasource: REDACTED_DSN
+  dir: migrations
+  table: migrations
