@@ -31,7 +31,10 @@ import (
 )
 
 func main() {
-	cfg := config.Load("config.yml")
+	cfg, err := config.Load("config.yml")
+	if err != nil {
+		log.Fatalf("configuration error: %v", err)
+	}
 
 	var wg sync.WaitGroup
 	done := make(chan bool)
@@ -40,7 +43,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	
+
 	defer conn.Close()
 
 	svc := setupServices(cfg, conn)
