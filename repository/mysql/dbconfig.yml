@@ -1,5 +1,5 @@
 production:
   dialect: mysql
-  datasource: REDACTED_DSN
+  datasource: ${GAMEAPP_MYSQL__USERNAME}:${GAMEAPP_MYSQL__PASSWORD}@tcp(${GAMEAPP_MYSQL__HOST}:${GAMEAPP_MYSQL__PORT})/${MYSQL_DATABASE}?parseTime=true
   dir: repository/mysql/migrations
   table: migrations
