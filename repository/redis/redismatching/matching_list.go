@@ -73,6 +73,24 @@ func (d DB) GetWaitingListByCategory(ctx context.Context, category entity.Catego
 	return result, nil
 }
 
+func (d DB) RemoveUsersFromWaitingList(ctx context.Context, cat entity.Category, userIDs []uint) error {
+	const op = "redismatching.RemoveUsersFromWaitingList"
+	if len(userIDs) == 0 {
+		return nil
+	}
+
+	members := make([]any, 0, len(userIDs))
+	for _, id := range userIDs {
+		members = append(members, fmt.Sprintf("%d", id))
+	}
+
+	if _, err := d.adapter.Client().ZRem(ctx, categoryKey(cat), members...).Result(); err != nil {
+		return richerror.New(op).WithErr(err).WithCode(richerror.UnexpectedCode)
+	}
+
+	return nil
+}
+
 func categoryKey(cat entity.Category) string {
 	return fmt.Sprintf("%s:%s", waitingListPrefix, cat)
 }
