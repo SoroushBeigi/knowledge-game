@@ -11,11 +11,12 @@ import (
 
 type Config struct {
 	Prefix string        `koanf:"prefix"`
-	Expire time.Duration `koans:"expire"`
+	Expire time.Duration `koanf:"expire"`
 }
 
 type Repository interface {
 	Upsert(ctx context.Context, key string, timestamp int64, expireDuration time.Duration) error
+	GetBatch(ctx context.Context, keys []string) (map[string]int64, error)
 }
 
 type Service struct {
@@ -30,7 +31,7 @@ func New(config Config, repo Repository) *Service {
 func (s Service) UpsertPresence(ctx context.Context, req dto.UpsertPresenceRequest) (dto.UpsertPresenceResponse, error) {
 	const op = "presenceservice.UpsertPresence"
 	err := s.repo.Upsert(ctx,
-		fmt.Sprintf("%s:%d", s.config.Prefix, req.UserID),
+		s.presenceKey(req.UserID),
 		req.Timestamp,
 		s.config.Expire,
 	)
@@ -40,15 +41,46 @@ func (s Service) UpsertPresence(ctx context.Context, req dto.UpsertPresenceReque
 	}
 
 	return dto.UpsertPresenceResponse{}, nil
-
 }
 
 func (s Service) GetPresence(ctx context.Context, req dto.GetPresenceRequest) (dto.GetPresenceResponse, error) {
-	//TODO: implement!!!
-	//TODO: implement!!!
-	return dto.GetPresenceResponse{Items: []dto.GetPresenceItem{
-		{UserID: 1, Timestamp: 12315616},
-		{UserID: 2, Timestamp: 45345645354},
-		{UserID: 3, Timestamp: 456485654},
-	}}, nil
+	const op = "presenceservice.GetPresence"
+	if len(req.UserIDs) == 0 {
+		return dto.GetPresenceResponse{Items: []dto.GetPresenceItem{}}, nil
+	}
+
+	uniqueUserIDs := make([]uint, 0, len(req.UserIDs))
+	keys := make([]string, 0, len(req.UserIDs))
+	seen := make(map[uint]struct{}, len(req.UserIDs))
+	for _, userID := range req.UserIDs {
+		if _, ok := seen[userID]; ok {
+			continue
+		}
+		seen[userID] = struct{}{}
+		uniqueUserIDs = append(uniqueUserIDs, userID)
+		keys = append(keys, s.presenceKey(userID))
+	}
+
+	timestamps, err := s.repo.GetBatch(ctx, keys)
+	if err != nil {
+		return dto.GetPresenceResponse{}, richerror.New(op).WithErr(err)
+	}
+
+	items := make([]dto.GetPresenceItem, 0, len(timestamps))
+	for i, key := range keys {
+		ts, ok := timestamps[key]
+		if !ok {
+			continue
+		}
+		items = append(items, dto.GetPresenceItem{
+			UserID:    uniqueUserIDs[i],
+			Timestamp: ts,
+		})
+	}
+
+	return dto.GetPresenceResponse{Items: items}, nil
+}
+
+func (s Service) presenceKey(userID uint) string {
+	return fmt.Sprintf("%s:%d", s.config.Prefix, userID)
 }
