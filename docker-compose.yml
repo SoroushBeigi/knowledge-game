@@ -1,4 +1,19 @@
 services:
+  questionworker:
+    profiles: [worker]
+    build:
+      context: .
+      dockerfile: cmd/questionworker/Dockerfile
+    env_file:
+      - path: .env.questionworker
+        required: false
+    environment:
+      MYSQL_ADDR: gameapp-database:3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${GAMEAPP_MYSQL__USERNAME}
+      MYSQL_PASSWORD: ${GAMEAPP_MYSQL__PASSWORD}
+    depends_on:
+      - gameapp-database
   gameapp-redis:
     container_name: gameapp-redis
     image: redis:8.6.4-trixie

@@ -92,6 +92,26 @@ Follow the exact pattern of [`repository/mysql/mysqluser`](repository/mysql/mysq
 
 ---
 
+## Step 4a: Generate Questions Nightly with the Gemini API Free Tier
+
+Keep the Step 3 seed data so a fresh installation can play immediately. Build a standalone Go worker in `cmd/questionworker` that runs once, targets **50 new questions per night** across all categories, and exits. Gameplay reads from MySQL even when Gemini is unavailable.
+
+1. **Keep usage free.** Create a dedicated Google AI Studio project with billing disabled. Choose free models in priority order. Gemini uses low thinking and structured output. Gemma uses a JSON prompt. Check [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) and [the project's active limits](https://aistudio.google.com/rate-limit) before deployment. Treat 50 as a target because quotas can change. Use standard generation requests and disable paid tools.
+2. **Run the worker.** Apply migrations through `0010_question_generation.sql` and start MySQL. Create a private `.env.questionworker` in the project root with `GEMINI_API_KEY` and `GEMINI_MODELS` (for example, `gemini-3.6-flash`). Compose supplies the database settings. Run `docker compose build questionworker`, then `docker compose run --rm -e QUESTION_TARGET=5 questionworker`. Review each question and enter `y` to publish it. The target counts all questions published by the worker that UTC day.
+   - After reviewing the first batches, schedule the following on a host using UTC. Replace the project path. Automatic approval publishes every candidate that passes validation, including any factual errors.
+
+     ```cron
+     0 2 * * * cd /path/to/knowledge-game && docker compose run --rm -T -e QUESTION_AUTO_APPROVE=true questionworker
+     ```
+3. **Generate five questions per request.** Rotate through `tech`, `history`, and `sports`, starting with the least populated category. Request [structured JSON](https://ai.google.dev/gemini-api/docs/structured-output) with category, difficulty (1–3), content, four distinct answers in choice order, and `correct_choice` (1–4). Ask for one unambiguous correct answer and stable facts. Send only trivia content to Gemini.
+4. **Validate before publishing.** Reject invalid fields, blank or repeated answers, and duplicate prompts after normalizing case and whitespace. Compare against both existing questions and the current batch. Review the first few batches for factual errors and ambiguity before inserting them. Valid JSON alone cannot establish correctness.
+5. **Make retries safe.** Use a follow-up migration for a generation log with a unique normalized prompt hash and a UTC run date. Include existing questions in duplicate checks. Serialize runs and save each log entry, question, and four answers in one transaction using the Step 4 repository. On restart, count committed entries for that date and generate only the remainder.
+6. **Bound API usage.** Cap each nightly run at 15 requests including retries. List model IDs in priority order, separated by commas. On timeouts, HTTP 429, 404, 5xx or unusable responses, try the next model for the same batch. Each attempt counts toward the daily limit. Start each new batch with the first model. Log accepted, rejected, and missing counts and exit with an error if the target is missed. Keep the API key out of logs.
+
+**Verify** with a five-question local run. Check that each new question has four choices and one matching answer key. Rerun for the same UTC date and confirm it makes zero additional requests. Simulate all models failing midway and confirm a retry fills only the shortfall.
+
+---
+
 ## Step 5: Design & Implement the Game Loop (`service/gameservice`)
 
 Define clear rules for a match (keep them simple first):
