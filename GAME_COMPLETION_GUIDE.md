@@ -115,7 +115,7 @@ Keep the Step 3 seed data so a fresh installation can play immediately. Build a 
 ## Step 5: Design & Implement the Game Loop (`service/gameservice`)
 
 Define clear rules for a match (keep them simple first):
-- **Match format**: 2 players, 5 rounds (questions), 15 seconds per round.
+- **Match format**: 2 players, 5 rounds (questions), 20 seconds per round.
 - **Game states**: `in_progress` → round 1..5 → `finished`.
 
 Implement `service/gameservice`:
@@ -123,7 +123,7 @@ Implement `service/gameservice`:
    - Check that neither user is already in an active game (or return the active one if needed).
    - Fetch `5` random questions for `cat` from `mysqlquestion`.
    - Persist the game, `players`, and `game_questions` via `mysqlgame`.
-   - Start round 1 (`current_round = 1`, `round_started_at = now`, `round_ends_at = now + 15s`) and schedule/trigger round progression.
+   - Start round 1 (`current_round = 1`, `round_started_at = now`, `round_ends_at = now + 20s`) and schedule/trigger round progression.
    - Notify both players via the real-time hub (Step 6) or let them fetch it via `GET /games/active`.
 2. **`GetGameState(ctx, userID, gameID)`**:
    - Verify `userID` is one of the `players` in `gameID`.
@@ -132,9 +132,9 @@ Implement `service/gameservice`:
    - Validate `choice.IsValid()`.
    - Verify `userID` is a player in `gameID`, `game.Status == "in_progress"`, `questionID` matches `current_round`, and **server time `time.Now()` <= `round_ends_at`**.
    - Compare `choice` to the question's correct answer on the server.
-   - Award points (e.g., `100` for correct, or `100 + remaining_seconds * 5` for speed bonus).
+   - Award 100 points for a correct answer and zero for a wrong or missed answer. Each player can answer once per round.
    - Save atomically via `SubmitAnswerAndAddScore`.
-   - If **both players have answered** the current round early, immediately advance to the next round (or finish the game if it was the last round) instead of waiting for the 15s timer.
+   - If **both players have answered** the current round early, immediately advance to the next round (or finish the game if it was the last round) instead of waiting for the 20s timer.
 4. **Round timer / Game completion**:
    - Use a per-game timer goroutine (or Redis keyspace/scheduler check) that fires at `round_ends_at` if players haven't both answered yet.
    - When advancing: reveal the previous round's correct answer + updated scores, then send the next question (or if round 5 is done, compute `winner_id`—highest score, `0` for draw—call `FinishGame`, and send the final scoreboard).

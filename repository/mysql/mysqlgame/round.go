@@ -79,3 +79,21 @@ func (d *db) FinishGame(ctx context.Context, gameID, winnerID uint) error {
  winner_id=NULLIF(?,0),finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='in_progress'
  AND (?=0 OR EXISTS(SELECT 1 FROM players WHERE game_id=? AND user_id=?))`, winnerID, gameID, winnerID, gameID, winnerID))
 }
+
+func (d *db) ExpiredGameIDs(ctx context.Context) ([]uint, error) {
+	rows, err := d.conn.DB().QueryContext(ctx, `SELECT id FROM games
+ WHERE status='in_progress' AND round_ends_at <= CURRENT_TIMESTAMP ORDER BY round_ends_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []uint
+	for rows.Next() {
+		var id uint
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}

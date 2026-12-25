@@ -60,6 +60,18 @@ func (d *db) CreateGameWithPlayersAndQuestions(ctx context.Context, game entity.
 			return entity.Game{}, err
 		}
 	}
+	// Publish the first round in the same transaction as its players and questions.
+	if game.Status == "in_progress" {
+		if game.RoundEndsAt.Unix() <= game.RoundStartedAt.Unix() {
+			return entity.Game{}, ErrConflict
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE games SET status='in_progress',current_round=1,
+ round_started_at=FROM_UNIXTIME(?), round_ends_at=FROM_UNIXTIME(?) WHERE id=?`,
+			game.RoundStartedAt.Unix(), game.RoundEndsAt.Unix(), id)
+		if err != nil {
+			return entity.Game{}, err
+		}
+	}
 	return readGame(ctx, tx, uint(id))
 }
 

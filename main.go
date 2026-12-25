@@ -14,6 +14,8 @@ import (
 	"github.com/SoroushBeigi/knowledge-game/config"
 	"github.com/SoroushBeigi/knowledge-game/repository/mysql"
 	"github.com/SoroushBeigi/knowledge-game/repository/mysql/mysqlac"
+	"github.com/SoroushBeigi/knowledge-game/repository/mysql/mysqlgame"
+	"github.com/SoroushBeigi/knowledge-game/repository/mysql/mysqlquestion"
 	"github.com/SoroushBeigi/knowledge-game/repository/mysql/mysqluser"
 	"github.com/SoroushBeigi/knowledge-game/repository/redis/redismatching"
 	"github.com/SoroushBeigi/knowledge-game/repository/redis/redispresence"
@@ -21,6 +23,7 @@ import (
 	"github.com/SoroushBeigi/knowledge-game/service/adminservice"
 	"github.com/SoroushBeigi/knowledge-game/service/authnservice"
 	"github.com/SoroushBeigi/knowledge-game/service/authzservice"
+	"github.com/SoroushBeigi/knowledge-game/service/gameservice"
 	"github.com/SoroushBeigi/knowledge-game/service/matchingservice"
 	"github.com/SoroushBeigi/knowledge-game/service/presenceservice"
 	"github.com/SoroushBeigi/knowledge-game/service/userservice"
@@ -50,7 +53,7 @@ func main() {
 	server := httpserver.New(cfg, svc)
 
 	go func() {
-		sch, err := scheduler.New(*svc.Matching, cfg.Scheduler)
+		sch, err := scheduler.New(*svc.Matching, svc.Game, cfg.Scheduler)
 		if err != nil {
 			log.Println("FATAL: Scheduler ERR: ", err)
 		}
@@ -101,7 +104,9 @@ func setupServices(cfg *config.Config, presenceConn *grpc.ClientConn) *httpserve
 	authZ := authzservice.New(acMysql)
 	user := userservice.New(userMysql, authN)
 	admin := adminservice.New()
+	gameSvc := gameservice.New(mysqlgame.New(mysqlRepo), mysqlquestion.New(mysqlRepo))
 	matchingSvc := matchingservice.New(cfg.Matching, matchingrepo, presenceAdapter)
+	matchingSvc.SetGameCreator(gameSvc)
 
 	uv := uservalidator.New(userMysql)
 	mv := matchingvalidator.New()
@@ -112,6 +117,7 @@ func setupServices(cfg *config.Config, presenceConn *grpc.ClientConn) *httpserve
 		UserValidator:     uv,
 		Admin:             admin,
 		Authz:             authZ,
+		Game:              gameSvc,
 		Matching:          matchingSvc,
 		MatchingValidator: mv,
 		Presence:          presenceSvc,

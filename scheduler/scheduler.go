@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SoroushBeigi/knowledge-game/dto"
+	"github.com/SoroushBeigi/knowledge-game/service/gameservice"
 	"github.com/SoroushBeigi/knowledge-game/service/matchingservice"
 	"github.com/go-co-op/gocron/v2"
 )
@@ -19,10 +20,11 @@ type Config struct {
 type Scheduler struct {
 	sch      gocron.Scheduler
 	matchSvc matchingservice.Service
+	gameSvc  *gameservice.Service
 	config   Config
 }
 
-func New(matchSvc matchingservice.Service, conf Config) (*Scheduler, error) {
+func New(matchSvc matchingservice.Service, gameSvc *gameservice.Service, conf Config) (*Scheduler, error) {
 	sch, err := gocron.NewScheduler()
 	if err != nil {
 		return nil, err
@@ -31,6 +33,7 @@ func New(matchSvc matchingservice.Service, conf Config) (*Scheduler, error) {
 	return &Scheduler{
 		sch:      sch,
 		matchSvc: matchSvc,
+		gameSvc:  gameSvc,
 		config:   conf,
 	}, nil
 }
@@ -47,6 +50,10 @@ func (s Scheduler) Start(done <-chan bool, wg *sync.WaitGroup) {
 		log.Println("Scheduler Error: ", err)
 	}
 
+	_, err = s.sch.NewJob(gocron.DurationJob(time.Second), gocron.NewTask(s.advanceGames), gocron.WithSingletonMode(gocron.LimitModeReschedule))
+	if err != nil {
+		log.Println("game scheduler:", err)
+	}
 	s.sch.Start()
 
 	<-done
@@ -67,5 +74,13 @@ func (s Scheduler) MatchWaitedUsers() {
 	if err != nil {
 		log.Println("MatchWaitedUsers scheduler error")
 		//TODO: update metrics
+	}
+}
+
+func (s Scheduler) advanceGames() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.gameSvc.AdvanceExpired(ctx); err != nil {
+		log.Println("advance games:", err)
 	}
 }
