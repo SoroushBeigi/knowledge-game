@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/SoroushBeigi/knowledge-game/config"
+	"github.com/SoroushBeigi/knowledge-game/localTestUI"
 	"github.com/SoroushBeigi/knowledge-game/transport/httpserver/adminhandler"
 	"github.com/SoroushBeigi/knowledge-game/transport/httpserver/gamehandler"
 	"github.com/SoroushBeigi/knowledge-game/transport/httpserver/matchinghandler"
@@ -42,6 +43,7 @@ func (s *Server) Serve() {
 	s.Router.Use(middleware.RequestLogger())
 	s.Router.Use(middleware.Recover())
 
+	s.Router.GET("/test", localtestui.LocalTest)
 	s.userHandler.SetRoutes(s.Router)
 	s.adminHandler.SetRoutes(s.Router)
 	s.matchingHandler.SetRoutes(s.Router)

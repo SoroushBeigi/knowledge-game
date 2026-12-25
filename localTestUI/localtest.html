@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knowledge Game · Local test</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5f8;color:#19243a;font:15px/1.5 system-ui,sans-serif}
+header,main{width:min(100% - 40px,1080px);margin:auto}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{padding:36px 0 24px}
+h1,h2,p{margin:0}
+h1{font-size:22px;letter-spacing:-.6px}
+h2{font-size:19px}
+small,summary{color:#556479}
+main{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+section{--accent:#2359bf;--light:#eaf1ff;background:white;border:1px solid #d8dfe9;border-radius:14px;padding:26px;min-width:0;overflow-wrap:anywhere}
+section+section{--accent:#087465;--light:#e2f6ef}
+h2 span{display:inline-grid;place-items:center;background:var(--light);color:var(--accent);width:36px;height:36px;border-radius:10px;margin-right:10px}
+.status{font-size:14px;color:#526175}
+nav{display:flex;border-bottom:1px solid #dde3eb;margin:20px 0}
+button,input,select{font:inherit;color:inherit;background:white;border:1px solid #cbd4e2;border-radius:8px;padding:11px 14px;width:100%}
+button{cursor:pointer;font-weight:600}
+button:hover:enabled,.picked{background:var(--light);border-color:var(--accent)}
+button:disabled{cursor:default;opacity:.68}
+nav button,.logout{border:0;width:auto;color:#536077}
+nav button{border-radius:0;border-bottom:3px solid transparent}
+[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+label{display:block;margin:16px 0;font-weight:550;font-size:14px}
+input,select{margin-top:6px;font-size:16px;font-weight:400}
+.primary{margin-top:8px;background:var(--accent);border-color:var(--accent);color:white}
+.primary:hover:enabled{background:var(--accent);filter:brightness(.9)}
+.account,.scores,.result{margin:20px 0 12px;padding:12px;background:var(--light);border-radius:8px}
+.logout{padding:5px 8px;background:transparent;color:var(--accent)}
+.question{font-size:18px;font-weight:600;margin:16px 0}
+.options button{text-align:left;margin-bottom:8px}
+.result{font-size:14px}
+.note{color:#536077;margin-top:16px}
+.error{color:#ac2939;margin-top:12px}
+:empty:is(.note,.error){display:none}
+[hidden]{display:none!important}
+@media(max-width:720px){main{grid-template-columns:1fr}section{padding:18px}header{padding:20px 0;align-items:start;flex-direction:column}}
+</style>
+<header><h1>Knowledge Game <small> / Local test</small></h1><small>Use two different accounts and select the same category.</small></header>
+<main></main>
+<template>
+<section>
+ <div class="row"><h2></h2><span class="status">Signed out</span></div>
+ <form>
+  <nav><button type="button" aria-pressed="true">Log in</button><button type="button" aria-pressed="false">Register</button></nav>
+  <label hidden>Name<input name="name" minlength="3" maxlength="50" disabled></label>
+  <label>Phone number<input name="phone" type="tel" placeholder="11 digits" pattern="[0-9]{11}" required></label>
+  <label>Password<input name="password" type="password" minlength="8" placeholder="At least 8 characters" required></label>
+  <button class="primary">Log in</button>
+ </form>
+ <div class="account row" hidden><strong></strong><button class="logout">Log out</button></div>
+ <div class="lobby" hidden>
+  <label>Category<select><option value="tech">Technology</option><option value="history">History</option><option value="sports">Sports</option></select></label>
+  <button class="primary">Join game</button>
+ </div>
+ <div class="game" hidden>
+  <div class="scores row"></div>
+  <div class="round row"></div>
+  <p class="question"></p>
+  <div class="options"></div>
+  <p class="result" hidden></p>
+  <button class="again" hidden>Back to lobby</button>
+ </div>
+ <p class="note" role="status"></p>
+ <p class="error" role="alert"></p>
+</section>
+</template>
+<script>
+const players = new Map()
+function player(number) {
+  const panel = document.querySelector('template').content.firstElementChild.cloneNode(true)
+  document.querySelector('main').append(panel)
+  const find = selector => panel.querySelector(selector)
+  find('h2').innerHTML = '<span>'+number+'</span>Player '+number
+  const form = find('form'), fields = form.elements
+  const status = find('.status'), note = find('.note'), error = find('.error')
+  const category = find('select'), join = find('.lobby button'), options = find('.options')
+  const key = 'knowledge-game.player.'+number
+  let session = JSON.parse(sessionStorage.getItem(key))
+  let timer, gameID, current, waitingUntil = 0, sending = false
+
+  async function request(path, body) {
+    const headers = {'Content-Type':'application/json'}
+    if (session) headers.Authorization = 'Bearer '+session.access_token
+    const res = await fetch(path,{method:body?'POST':'GET',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(10000)})
+    if (res.status === 404 && path === '/games/active') return null
+    const data = res.status === 204 ? null : await res.json()
+    if (!res.ok) {
+      if (res.status === 401 && session) logout()
+      throw Error(Object.values(data.fieldErrors || {}).join(' ') || data.message || 'Request failed')
+    }
+    return data
+  }
+
+  function logout() {
+    clearTimeout(timer)
+    sessionStorage.removeItem(key)
+    players.delete(number)
+    session = null
+    gameID = current = waitingUntil = 0
+    find('.game').hidden = find('.lobby').hidden = find('.account').hidden = true
+    form.hidden = false
+    form.reset()
+    status.textContent = 'Signed out'
+    error.textContent = note.textContent = ''
+  }
+  find('.logout').onclick = logout
+
+  const tabs = panel.querySelectorAll('nav button')
+  tabs.forEach((tab,index) => tab.onclick = () => {
+    tabs.forEach(btn => btn.setAttribute('aria-pressed',String(btn===tab)))
+    fields.namedItem('name').disabled = !index
+    fields.namedItem('name').required = !!index
+    fields.namedItem('name').parentElement.hidden = !index
+    find('form .primary').textContent = index?'Register & log in':'Log in'
+    error.textContent = ''
+  })
+
+  form.onsubmit = async event => {
+    event.preventDefault()
+    const submit = find('form .primary')
+    submit.disabled = true
+    error.textContent = ''
+    try {
+      const credentials = {phone_number:fields.phone.value,password:fields.password.value}
+      if (!fields.namedItem('name').disabled) {
+        await request('/users/register',{...credentials,name:fields.namedItem('name').value.trim()})
+        tabs[0].click()
+      }
+      const {user,access_token} = await request('/users/login',credentials)
+      fields.password.value = ''
+      session = {user,access_token}
+      start()
+    } catch(e) { error.textContent = e.message }
+    finally { submit.disabled = false }
+  }
+
+  function start() {
+    if (players.get(3-number)===session.user.id) {
+      logout()
+      error.textContent = 'This account is already in the other panel.'
+      return
+    }
+    players.set(number,session.user.id)
+    sessionStorage.setItem(key,JSON.stringify(session))
+    form.hidden = true
+    find('.account').hidden = false
+    find('strong').textContent = session.user.name+' · #'+session.user.id
+    status.textContent = 'Checking match…'
+    poll()
+  }
+
+  function lobby() {
+    find('.game').hidden = true
+    find('.lobby').hidden = false
+    join.disabled = category.disabled = false
+    status.textContent = 'Ready'
+    note.textContent = ''
+    current = gameID = waitingUntil = 0
+  }
+  find('.again').onclick = lobby
+
+  join.onclick = async () => {
+    const active = session
+    join.disabled = category.disabled = true
+    error.textContent = ''
+    try {
+      const result = await request('/matchmaking/add-to-waiting-list',{category:category.value})
+      if (active!==session) return
+      waitingUntil = Date.now()+result.timeout/1e6
+      status.textContent = 'In queue'
+      note.textContent = 'Waiting for a match…'
+      poll()
+    } catch(e) {
+      if (active===session) lobby()
+      error.textContent = e.message
+    }
+  }
+
+  async function poll() {
+    const active = session
+    try {
+      const game = await request(gameID?'/games/'+gameID:'/games/active')
+      if (active!==session) return
+      error.textContent = ''
+      if (game) {
+        render(game)
+        if (game.status==='finished') return
+      } else if (Date.now()>=waitingUntil) {
+        const expired = waitingUntil>0
+        lobby()
+        if (expired) note.textContent = 'Queue expired. Join again to retry.'
+        return
+      }
+    } catch(e) {
+      if (active!==session) return
+      error.textContent = e.message
+    }
+    timer = setTimeout(poll,1000)
+  }
+
+  function render(game) {
+    gameID = game.game_id
+    find('.lobby').hidden = true
+    find('.game').hidden = false
+    const me = session.user.id
+    const other = Object.keys(game.scores).find(id=>Number(id)!==me)
+    status.textContent = 'Game #'+gameID+' · '+game.category
+    find('.scores').textContent = 'You  '+game.scores[me]+'   /   Opponent  '+game.scores[other]
+    if (game.previous && game.previous.question_id===current?.id) {
+      find('.result').hidden = false
+      find('.result').textContent = 'Correct answer · '+current.choices[game.previous.correct_choice]
+    } else if (!game.previous) find('.result').hidden = true
+    const finished = game.status==='finished'
+    find('.again').hidden = !finished
+    if (finished) {
+      find('.round').textContent = 'Final score'
+      find('.question').textContent = !game.winner_id?'Draw':game.winner_id===me?'You won':'Opponent won'
+      options.replaceChildren()
+      note.textContent = ''
+      return
+    }
+    find('.round').textContent = 'Round '+game.round+' of 5 · '+game.remaining_seconds+'s left'
+    if (current?.id!==game.question.id) {
+      current = game.question
+      find('.question').textContent = current.content
+      options.replaceChildren()
+      for (const [choice,text] of Object.entries(current.choices)) {
+        const button = document.createElement('button')
+        button.textContent = choice+'. '+text
+        button.onclick = () => answer(button,game.question.id,Number(choice))
+        options.append(button)
+      }
+    }
+    note.textContent = game.answered?'Answer submitted. Waiting for the round to end.':''
+    for (const btn of options.children) btn.disabled = sending || game.answered || game.remaining_seconds<=0
+  }
+
+  async function answer(button,question_id,choice) {
+    const active = session
+    sending = true
+    for (const btn of options.children) btn.disabled = true
+    try {
+      await request('/games/'+gameID+'/answers',{question_id,choice})
+      button.classList.add('picked')
+    } catch(e) { if (active===session) error.textContent = e.message }
+    finally { sending = false }
+  }
+  if (session) start()
+}
+player(1)
+player(2)
+</script>
+</html>
