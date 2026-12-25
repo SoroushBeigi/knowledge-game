@@ -4,3 +4,4 @@
 !entity/
 !repository/mysql/mysqlquestion/
 !cmd/questionworker/
+!repository/mysql/db.go

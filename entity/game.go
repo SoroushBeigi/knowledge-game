@@ -1,11 +1,18 @@
 package entity
 
+import "time"
+
 type Game struct {
-	ID          uint
-	Category    Category
-	QuestionIDs []uint
-	PlayerIDs   []Player
-	WinnerID    uint
+	ID             uint
+	Category       Category
+	QuestionIDs    []uint
+	PlayerIDs      []Player
+	WinnerID       uint
+	Status         string
+	CurrentRound   int
+	RoundStartedAt time.Time
+	RoundEndsAt    time.Time
+	FinishedAt     time.Time
 }
 
 type Player struct {
@@ -17,8 +24,12 @@ type Player struct {
 }
 
 type PlayerAnswer struct {
-	ID         uint
-	PlayerID   uint
-	QuestionID uint
-	Choice     PossibleAnswerChoice
+	ID            uint
+	PlayerID      uint
+	QuestionID    uint
+	Choice        PossibleAnswerChoice
+	GameID        uint
+	IsCorrect     bool
+	PointsAwarded int
+	AnsweredAt    time.Time
 }
