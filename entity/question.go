@@ -2,11 +2,11 @@ package entity
 
 type Question struct {
 	ID              uint
-	Question        string
+	Content         string
 	PossibleAnswers []PossibleAnswer
-	CorrectAnswerID uint
+	CorrectChoice   PossibleAnswerChoice
 	Difficulty      QuestionDifficulty
-	CategoryID      uint
+	Category        Category
 }
 
 type PossibleAnswer struct {
