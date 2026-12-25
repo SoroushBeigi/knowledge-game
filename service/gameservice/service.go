@@ -37,13 +37,17 @@ type Questions interface {
 }
 
 type Service struct {
-	games     Games
-	questions Questions
+	games        Games
+	questions    Questions
+	onTransition func(uint)
 }
 
 func New(games Games, questions Questions) *Service {
 	return &Service{games: games, questions: questions}
 }
+
+// OnTransition registers the game transport before the scheduler starts.
+func (s *Service) OnTransition(f func(uint)) { s.onTransition = f }
 
 func (s *Service) CreateGame(ctx context.Context, cat entity.Category, users []uint) (entity.Game, error) {
 	if !cat.IsValid() || len(users) != 2 || users[0] == 0 || users[1] == 0 || users[0] == users[1] {
@@ -136,6 +140,9 @@ func (s *Service) advance(ctx context.Context, id uint) error {
 		err = s.games.FinishGame(ctx, id, winner)
 	} else {
 		err = s.games.UpdateRoundState(ctx, id, "in_progress", g.CurrentRound+1, now, now.Add(duration))
+	}
+	if err == nil && s.onTransition != nil {
+		s.onTransition(id)
 	}
 	// A concurrent answer or timer may have already closed this round.
 	if errors.Is(err, mysqlgame.ErrConflict) {

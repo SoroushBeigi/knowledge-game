@@ -3,6 +3,8 @@ package mysqlgame
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"github.com/go-sql-driver/mysql"
 	"time"
 
 	"github.com/SoroushBeigi/knowledge-game/entity"
@@ -65,6 +67,10 @@ func (d *db) SubmitAnswerAndAddScore(ctx context.Context, a entity.PlayerAnswer,
 	_, err = tx.ExecContext(ctx, `INSERT INTO player_answers(game_id,player_id,question_id,choice,is_correct,points_awarded)
  VALUES(?,?,?,?,?,?)`, gameID, a.PlayerID, a.QuestionID, a.Choice, a.Choice == correct, points)
 	if err != nil {
+		var duplicate *mysql.MySQLError
+		if errors.As(err, &duplicate) && duplicate.Number == 1062 {
+			return ErrConflict
+		}
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, "UPDATE players SET score=score+? WHERE id=?", points, a.PlayerID); err != nil {

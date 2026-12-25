@@ -13,6 +13,7 @@ type State struct {
 	Category         entity.Category `json:"category"`
 	Status           string          `json:"status"`
 	Round            int             `json:"round"`
+	EndsAt           time.Time       `json:"ends_at"`
 	RemainingSeconds int             `json:"remaining_seconds"`
 	Question         *Question       `json:"question,omitempty"`
 	Scores           map[uint]uint   `json:"scores"`
@@ -91,6 +92,7 @@ func (s *Service) state(ctx context.Context, userID uint, g entity.Game) (State,
 			state.Question.Choices[a.Choice] = a.Content
 		}
 		state.Answered = answered(player, id)
+		state.EndsAt = g.RoundEndsAt
 		state.RemainingSeconds = max(0, int(g.RoundEndsAt.Unix()-time.Now().Unix()))
 	}
 	for _, p := range g.PlayerIDs {

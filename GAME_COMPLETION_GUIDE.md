@@ -9,7 +9,7 @@ This guide turns the current codebase into a working multiplayer trivia game whi
 Already implemented in the repo:
 - **Config, MySQL & Redis wiring**: [`main.go`](main.go), [`config/load.go`](config/load.go), [`docker-compose.yml`](docker-compose.yml) (config validation for `.env`, YAML, and a 32+ byte `auth.sign_key` is already in place).
 - **Auth & Users**: Registration, login, profile, and admin user list via [`transport/httpserver/userhandler`](transport/httpserver/userhandler) and [`transport/httpserver/adminhandler`](transport/httpserver/adminhandler).
-- **Matchmaking entry & scheduler**: `POST /matching/add-to-waiting-list` ([`transport/httpserver/matchinghandler/add_to_wait_list.go`](transport/httpserver/matchinghandler/add_to_wait_list.go)) and periodic scheduler ([`scheduler/scheduler.go`](scheduler/scheduler.go)).
+- **Matchmaking entry & scheduler**: `POST /matchmaking/add-to-waiting-list` ([`transport/httpserver/matchinghandler/add_to_wait_list.go`](transport/httpserver/matchinghandler/add_to_wait_list.go)) and periodic scheduler ([`scheduler/scheduler.go`](scheduler/scheduler.go)).
 - **Presence write path**: Middleware calls `UpsertPresence` ([`transport/httpserver/middleware/upsert_presence.go`](transport/httpserver/middleware/upsert_presence.go)) to write `presence:<userID>` into Redis.
 - **Stubbed / incomplete parts**:
   - [`service/presenceservice/service.go`](service/presenceservice/service.go) has a hardcoded `GetPresence` stub and a struct tag typo (`koans:"expire"` instead of `koanf:"expire"`).
@@ -143,26 +143,19 @@ Implement `service/gameservice`:
 
 ## Step 6: Add Real-Time Transport + Game HTTP Endpoints
 
-A multiplayer trivia game feels sluggish over plain polling, though having **both** HTTP endpoints (for initial state/fallback) and **WebSockets** (for live events) makes testing and frontend integration super easy.
+Use the access JWT in the `Authorization: Bearer <token>` header on HTTP requests and the WebSocket handshake. All four routes refresh presence. Only participants can access a match.
 
-1. **HTTP Endpoints** under a new `transport/httpserver/gamehandler` (protected by `middleware.Auth` + `middleware.UpsertPresence`):
-   - `GET /games/active` — returns the player's current active game (so a client polling after `add-to-waiting-list` or reconnecting after a refresh immediately finds their match).
-   - `GET /games/:id` — returns current game state, scores, and current question (without correct answer).
-   - `POST /games/:id/answers` — fallback HTTP endpoint to submit `{ "question_id": ..., "choice": ... }` (deriving `UserID` from `claims.GetClaimsFromEchoContext`, just like `matchinghandler`).
-   - `GET /games/:id/ws` — WebSocket upgrade endpoint.
-2. **WebSocket Hub** (e.g., `transport/httpserver/wshub` or `gorilla/websocket` / `coder/websocket`):
-   - Authenticate on the HTTP upgrade request using the existing JWT middleware (or query/header token passed at handshake) and verify the user is a player in `gameID` (or register user-level sockets at `/ws` so matchmaking can push `match_found` directly).
-   - Server → Client events:
-     - `match_found` `{ game_id, category, opponents }`
-     - `round_started` `{ round, question, possible_answers, ends_at }` *(no correct answer!)*
-     - `round_ended` `{ round, correct_choice, scores }`
-     - `game_finished` `{ winner_id, final_scores }`
-   - Client → Server events:
-     - `submit_answer` `{ game_id, question_id, choice }` (calls the exact same `gameservice.SubmitAnswer` use case as the HTTP handler).
-   - Keep a simple `sync.RWMutex`-protected map of `userID -> conn` (or `gameID -> map[userID]conn`) and broadcast updates on state transitions.
-3. **Wire everything in [`main.go`](main.go) and [`transport/httpserver`](transport/httpserver)**:
-   - Add `Game` (and `Question` if needed) to [`transport/httpserver/services.go`](transport/httpserver/services.go) and [`transport/httpserver/httpserver.go`](transport/httpserver/httpserver.go).
-   - Register `gameHandler.SetRoutes(s.Router)`.
+1. Poll `GET /games/active` after joining the queue. It returns 404 until a match exists. Use `GET /games/:id` to refresh a known game or retrieve its final scores.
+2. Connect to `GET /games/:id/ws` with the returned game ID. On connection or reconnection the server sends `match_found` with opponent user IDs and scores, then the most recent completed round if available and the current round or final result.
+3. Submit one answer per round using either transport. Choices are numbered 1 through 4.
+   - HTTP `POST /games/:id/answers` with JSON `{"question_id":12,"choice":3}` returns 204 on success.
+   - WebSocket `{"type":"submit_answer","game_id":7,"question_id":12,"choice":3}` uses the same game service. Rejections arrive as `error` events with a code and message.
+4. Read the `type` field of each WebSocket message.
+   - `round_started` includes the round, question ID, question text, numbered possible answers, deadline (`ends_at`), and the player's `answered` flag.
+   - `round_ended` reveals the correct choice and updated scores to both players.
+   - `game_finished` includes `winner_id` (0 for a draw) and `final_scores`.
+
+The in-memory hub runs in the same process as matchmaking and the round scheduler. Use one application instance for live updates.
 
 ---
 
@@ -179,7 +172,7 @@ Before moving on to security hardening, verify the entire game loop works locall
    - Terminal 2: `go run ./main.go`
 3. **Simulate two players** (via `curl` + `websocat` / Postman / a quick Go test script):
    - Register & login User A and User B (`POST /users/register`, `POST /users/login`).
-   - Both call `POST /matching/add-to-waiting-list` with `{"category": "tech"}` (this also refreshes their presence via middleware).
+   - Both call `POST /matchmaking/add-to-waiting-list` with `{"category": "tech"}` (this also refreshes their presence via middleware).
    - Wait up to `scheduler.interval_second` (30s in `config.yml`, or temporarily lower to `3s` for dev).
    - Confirm both users receive `match_found` (or see the game via `GET /games/active`).
    - Play through all 5 rounds: submit answers for both players, test letting one round time out, verify scores update accurately, and confirm `game_finished` sets the `winner_id` in MySQL.
